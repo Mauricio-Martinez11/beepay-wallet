@@ -1,0 +1,53 @@
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: beepay
+      POSTGRES_USER: beepay
+      POSTGRES_PASSWORD: ${DOCKER_DB_PASSWORD:-beepay_local}
+    ports:
+      - "5433:5432"
+    volumes:
+      - beepay_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U beepay -d beepay"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgresql://beepay:${DOCKER_DB_PASSWORD:-beepay_local}@database:5432/beepay
+      JWT_SECRET: ${DOCKER_JWT_SECRET:-beepay-docker-local-secret-change-me}
+      FRONTEND_URL: http://localhost:5173
+    ports:
+      - "3000:3000"
+    depends_on:
+      database:
+        condition: service_healthy
+    command: ["sh", "-c", "npm run db:setup && npm run seed && npm start"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:3000/api
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  beepay_postgres_data:
